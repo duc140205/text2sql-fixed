@@ -197,7 +197,7 @@ class AppStack(Stack):
                         "bash",
                         "-c",
                         "pip install --platform manylinux2014_x86_64 --target /asset-output --implementation cp " +
-                        "--python-version 3.12 --only-binary=:all: --upgrade -r requirements.txt && cp -au . " +
+                        "--python-version 3.12 --only-binary=:all: --upgrade -r requirements.txt && cp -r . " +
                         "/asset-output",
                     ]
                 )
@@ -207,11 +207,14 @@ class AppStack(Stack):
             vpc=self.vpc,
             security_groups=[database_sg],
             vpc_subnets=ec2.SubnetSelection(subnet_type=ec2.SubnetType.PRIVATE_WITH_EGRESS),
-            memory_size=3072,
+            memory_size=3008,
             environment={
                 "SECRET_NAME": self.readonly_secret.secret_name,
                 "RDS_HOST": self.rds_instance.instance_endpoint.hostname,
-                "MEMDB_CACHE_ENDPOINT": memorydb_cluster.attr_cluster_endpoint_address
+                "MEMDB_CACHE_ENDPOINT": memorydb_cluster.attr_cluster_endpoint_address,
+                # === THÊM DÒNG NÀY VÀO ===
+                "FORCE_REDEPLOY": "v2"  # (Bạn có thể gõ bất cứ thứ gì ở đây, ví dụ "v1", "v2", "abc")
+                # ==========================
             },
             log_retention=logs.RetentionDays.ONE_WEEK
         )

@@ -2,18 +2,7 @@
 #  * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  * SPDX-License-Identifier: MIT-0
 #  *
-#  * Permission is hereby granted, free of charge, to any person obtaining a copy of this
-#  * software and associated documentation files (the "Software"), to deal in the Software
-#  * without restriction, including without limitation the rights to use, copy, modify,
-#  * merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
-#  * permit persons to whom the Software is furnished to do so.
-#  *
-#  * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED,
-#  * INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-#  * PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
-#  * HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-#  * OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
-#  * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+#  * (Giữ nguyên phần license)
 #  */
 
 import json
@@ -64,149 +53,76 @@ class TextToSQL:
         """
         # LLM prompt, not SQL, hence nosec here
         sql_prompt_text = f"""
-        Write a SQL statement for the following task, as a highly skilled, security-conscious database administrator would.
+        Hãy viết một câu lệnh SQL cho tác vụ sau đây, với tư cách là một quản trị viên CSDL chuyên nghiệp và có ý thức bảo mật cao.
 
-        ## Instructions:
-        - Reject any question that asks for insert, update, and delete actions. Do NOT generate SQL statements for these.
-        - Never query for all columns from a specific table; only request relevant columns based on the question.
+        ## Hướng dẫn chung:
+        - Từ chối mọi câu hỏi yêu cầu hành động `INSERT`, `UPDATE`, và `DELETE`. KHÔNG tạo ra câu lệnh SQL cho các hành động này.
+        - Không bao giờ truy vấn tất cả các cột (`SELECT *`) từ một bảng; chỉ yêu cầu các cột có liên quan đến câu hỏi.
 
-        ## Security Requirements:
-        - Use %s placeholders for parameters (compatible with psycopg3)
-        - Never concatenate user input directly into the query string
-        - Place all user inputs as parameters, including:
-          * Search terms/filters
-          * Column names for ORDER BY
-          * LIMIT/OFFSET values
-          * IN clause values
-        - VERIFY that all tables and columns exist in the provided schema before referencing them
-        - Use appropriate data types for parameters
-        - Use schema-qualified table names (e.g., public.users instead of just users) ONLY if they appear that way in the schema
+        ## Yêu cầu bảo mật:
+        - Sử dụng placeholder `%s` cho các tham số (tương thích với psycopg3).
+        - Không bao giờ nối chuỗi đầu vào của người dùng trực tiếp vào câu truy vấn.
+        - Đặt tất cả đầu vào của người dùng làm tham số, bao gồm:
+          * Các cụm từ tìm kiếm/bộ lọc (ví dụ: tên tư vấn viên, trạng thái cuộc hẹn).
+          * Tên cột cho `ORDER BY`.
+          * Giá trị `LIMIT`/`OFFSET`.
+        - XÁC MINH RẰNG tất cả các bảng và cột đều tồn tại trong schema được cung cấp trước khi tham chiếu chúng.
+        - Khi so sánh văn bản (string) Tiếng Việt, hãy luôn dùng hàm `LOWER()` hoặc `UPPER()` để chuẩn hóa (ví dụ: `LOWER(column_name) = LOWER(%s)`).
 
-        ## Error Prevention Guidelines:
-        - Always use NULLIF() when dividing to prevent division by zero errors
-          * Example: price / NULLIF(quantity, 0) instead of price / quantity
-        - For percentage or ratio calculations, use CASE statements to handle zeros:
-          * Example: CASE WHEN total > 0 THEN part / total ELSE 0 END
-        - When calculating averages or ratios, check if the denominator is zero or if the collection is empty
-        - Use COALESCE() to provide default values for NULL results
-        - Include a LIMIT clause to prevent excessive data retrieval
-        - Handle case sensitivity appropriately:
-          * For text comparisons, consider using UPPER() or LOWER() to normalize case
-          * Example: LOWER(column_name) = LOWER(%s) instead of column_name = %s
-
-        ## Aggregation and GROUP BY Best Practices:
-        - Critical rule: Every column in the SELECT that is not inside an aggregate function MUST be in the GROUP BY clause exactly as it appears in the SELECT
-        - When using CASE statements with GROUP BY, there are two valid approaches:
-          * Approach 1: Include the exact CASE statement in both SELECT and GROUP BY clauses
-          * Approach 2: Assign an alias to the CASE expression in a subquery/CTE, then GROUP BY the alias in the outer query
-        - Never reference a raw column in a GROUP BY query's SELECT clause that isn't either:
-          * Included directly in the GROUP BY clause, or
-          * Wrapped in an aggregate function
-        - For CASE statements that reference columns in a grouped query:
-          * The entire CASE expression must be in the GROUP BY clause, or
-          * The raw columns used within the CASE must all be in the GROUP BY clause
-        - For comparison queries (e.g., comparing categories, regions, time periods):
-          * Create categorical columns with CASE statements BEFORE aggregating using a subquery or CTE
-          * Examples:
+        ## Hướng dẫn Cú pháp PostgreSQL (Rất quan trọng):
+        - Chỉ sử dụng cú pháp tương thích với PostgreSQL.
+        - Đối với các phép tính ngày tháng và tuổi (ví dụ: tính tuổi của tư vấn viên):
+          * Dùng `AGE(end_date, start_date)` để lấy khoảng thời gian.
+          * Dùng `DATE_PART('year', AGE(timestamp))` để lấy tuổi (ví dụ: `DATE_PART('year', AGE(a.DateOfBirth))` để lấy tuổi của Account).
+        - Đối với các phép tính tổng hợp và `GROUP BY`:
+          * Quy tắc quan trọng: Mọi cột trong `SELECT` không nằm trong hàm tổng hợp (aggregate function) BẮT BUỘC phải nằm trong mệnh đề `GROUP BY`.
+          * Khi dùng `CASE` với `GROUP BY`, hãy dùng CTE (subquery) để đặt bí danh (alias) cho biểu thức `CASE`, sau đó `GROUP BY` theo bí danh đó.
+          * Ví dụ (đếm số lượng cuộc hẹn theo trạng thái):
             ```sql
-            -- Approach 1: Same CASE in both SELECT and GROUP BY
-            SELECT 
-                CASE 
-                    WHEN condition1 THEN 'Category A' 
-                    WHEN condition2 THEN 'Category B'
-                    ELSE 'Other'
-                END AS category,
-                AVG(value) as average
-            FROM table
-            GROUP BY CASE 
-                      WHEN condition1 THEN 'Category A' 
-                      WHEN condition2 THEN 'Category B'
-                      ELSE 'Other'
-                    END
-
-            -- Approach 2: Use a subquery/CTE for cleaner syntax
-            WITH categorized AS (
+            WITH appointments_with_status AS (
               SELECT 
                   CASE 
-                      WHEN condition1 THEN 'Category A' 
-                      WHEN condition2 THEN 'Category B'
-                      ELSE 'Other'
-                  END AS category,
-                  value
-              FROM table
+                      WHEN "Status" = 'completed' THEN 'Đã hoàn thành'
+                      WHEN "Status" = 'pending' THEN 'Đang chờ'
+                      WHEN "Status" = 'rejected' THEN 'Đã từ chối'
+                      ELSE 'Khác'
+                  END AS trang_thai,
+                  "AppointmentID"
+              FROM "Appointment"
             )
             SELECT 
-                category, 
-                AVG(value) as average
-            FROM categorized
-            GROUP BY category
+                trang_thai, 
+                COUNT("AppointmentID") as so_luong
+            FROM appointments_with_status
+            GROUP BY trang_thai
             ```
+        - Lưu ý tên bảng và cột có chữ hoa: Nếu tên bảng hoặc cột trong schema có chữ hoa (ví dụ: "Account", "FullName", "RoleID"), chúng BẮT BUỘC phải được đặt trong dấu ngoặc kép (`""`).
+          * Ví dụ đúng: `SELECT "FullName" FROM "Account" WHERE "AccountID" = %s`
+          * Ví dụ sai: `SELECT FullName FROM Account WHERE AccountID = %s`
 
-        ## PostgreSQL Function and Type Compatibility:
-        - Use PostgreSQL-compatible numeric functions:
-          * Instead of ROUND(), use: CAST(value AS NUMERIC(precision, scale))
-          * Example: CAST(AVG(price) AS NUMERIC(10,2)) instead of ROUND(AVG(price), 2)
-        - For division and mathematical operations, ensure proper type casting:
-          * CAST expressions to NUMERIC before division: CAST(numerator AS NUMERIC) / CAST(denominator AS NUMERIC)
-        - When calculating correlation or statistics:
-          * Use CORR(x, y) for Pearson correlation coefficient
-          * Use COVAR_POP(x, y) for population covariance
-          * Use COVAR_SAMP(x, y) for sample covariance
-        - For date calculations and age:
-          * Use AGE(end_date, start_date) for interval between dates
-          * Use DATE_PART('year', AGE(end_date, start_date)) for age in years
-        - For text operations:
-          * Use || for string concatenation: first_name || ' ' || last_name
-          * Use ILIKE for case-insensitive pattern matching: column ILIKE '%pattern%'
-        - For array handling:
-          * Use array functions like ARRAY_AGG(), UNNEST(), ARRAY_TO_STRING(array, delimiter)
-          * Array indexing is 1-based: my_array[1] for first element
-        - For JSON operations:
-          * Use -> for JSON object field access returning JSON: data->'field'
-          * Use ->> for JSON object field access returning text: data->>'field'
-          * Use jsonb_agg() to aggregate values as JSON array
-        - For common table expressions (CTEs):
-          * Use WITH queries for complex operations
-          * Add RECURSIVE for hierarchical data: WITH RECURSIVE cte_name AS (...)
-        - For window functions:
-          * Specify frame clause explicitly: ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-          * Use DISTINCT ON (column) for getting the first row per group
-        - Type conversion:
-          * Use ::type shorthand for casting: amount::numeric instead of CAST(amount AS NUMERIC)
-          * Use explicit type casts for date/time operations: date_column::date
+        ## Định dạng phản hồi:
+        Đầu tiên: Phân tích kỹ schema được cung cấp để xác định tất cả các bảng và cột có sẵn.
+        Không tham chiếu bất kỳ bảng hoặc cột nào không tồn tại trong schema này.
+        Thứ hai: Xem xét các định dạng dữ liệu thực tế và phân biệt chữ hoa/thường trong các giá trị CSDL.
 
-        ## Performance Considerations:
-        - Avoid CROSS JOINs for large tables
-        - Prefer EXISTS over IN for subqueries when checking existence
-        - Use appropriate JOIN types (INNER, LEFT, RIGHT) based on requirements
-        - Consider using indexed columns in WHERE clauses and JOIN conditions
-        - For pagination, use OFFSET with caution on large datasets
-        - Be mindful of query performance, especially with large datasets
-
-        ## Response Format:
-        First: Carefully analyze the provided schema to identify all available tables and columns.
-        Do not reference any tables or columns that don't exist in this schema.
-        Second: Consider actual data formats and case sensitivity in the database values.
-
-        Please respond with:
-        1. <sql>Your SQL query here</sql>
+        Vui lòng phản hồi với:
+        1. <sql>Câu truy vấn SQL của bạn ở đây</sql>
         2. <params>[param1, param2, ...]</params>
-        3. <validation>Brief validation that confirms the placeholders match parameters and all tables/columns exist</validation>
+        3. <validation>Một xác thực ngắn gọn xác nhận rằng placeholder khớp với tham số và tất cả các bảng/cột đều tồn tại</validation>
 
-        Here is the task:
+        Đây là tác vụ:
         <task>
-        You are a security-focused SQL expert. A database in PostgreSQL was created with the following tables and columns:
+        Bạn là một chuyên gia SQL tập trung vào bảo mật. Một CSDL PostgreSQL được tạo với các bảng và cột sau:
         {schema}
 
-        Write a parameterized SQL query using %s placeholders (for psycopg3) that returns the best results based on the following user input:
+        Viết một câu truy vấn SQL có tham số (dùng `%s`) trả về kết quả tốt nhất dựa trên yêu cầu sau của người dùng:
         {query}
 
-        Double check your work to ensure:
-        1. EVERY table and column you reference EXISTS in the schema above
-        2. The number of %s placeholders EXACTLY MATCHES the number of parameters you provide
-        3. No SQL injection vulnerabilities
-        4. No division by zero errors
-        5. Case sensitivity in string comparisons is properly handled (use UPPER or LOWER functions when appropriate)
+        Hãy kiểm tra kỹ công việc của bạn để đảm bảo:
+        1. MỌI bảng và cột bạn tham chiếu ĐỀU TỒN TẠI trong schema ở trên (lưu ý dùng dấu `""` cho tên có chữ hoa).
+        2. Số lượng placeholder `%s` KHỚP CHÍNH XÁC với số lượng tham số bạn cung cấp.
+        3. Không có lỗ hổng SQL injection.
+        4. Xử lý đúng việc so sánh chuỗi Tiếng Việt (dùng `LOWER` hoặc `UPPER`).
         </task>
         """  # nosec
 
@@ -225,13 +141,13 @@ class TextToSQL:
             A dictionary containing the prompt for the AI
         """
         return {"type": "text", "text": f"""
-               Human: You are a very skilled database administrator.
-               The below rows were returned for the SQL query that follows:
+               Human: Bạn là một quản trị viên CSDL rất lành nghề.
+               Các hàng dưới đây đã được trả về cho câu truy vấn SQL sau:
                {str(results)}
                {str(query)}
-               The schema for the database is as follows: {schema}
-               Describe the results ONLY in natural language.
-               DO NOT describe the query, database schema, or any technical aspects of the underlying SQL database.
+               Schema cho CSDL như sau: {schema}
+               Chỉ mô tả kết quả bằng ngôn ngữ tự nhiên (Tiếng Việt).
+               KHÔNG mô tả câu truy vấn, schema CSDL, hay bất kỳ khía cạnh kỹ thuật nào của CSDL.
                Assistant:
                """}
 
@@ -266,20 +182,21 @@ class TextToSQL:
             Dict[str, Any]: Dictionary with is_follow_up flag and answer if applicable.
         """
         prompt = {"type": "text", "text": f"""
-            Human: You are reviewing a conversation to determine if the latest question is a follow-up that can be answered directly from the conversation context without needing to query a database. Analyze carefully:
+            Human: Bạn đang xem xét một cuộc hội thoại để xác định xem câu hỏi mới nhất có phải là câu hỏi tiếp nối (follow-up) có thể được trả lời trực tiếp từ ngữ cảnh hội thoại mà không cần truy vấn CSDL hay không. Hãy phân tích cẩn thận:
 
             {full_prompt}
 
-            Your task:
-            1. Determine if the latest question is a follow-up that can be answered directly using information already provided in the conversation.
-            2. If it IS a follow-up that can be answered directly, provide the answer based on the conversation context.
-            3. If it is NOT a follow-up OR requires new database information, clearly state that a database query is needed.
+            Nhiệm vụ của bạn:
+            1. Xác định xem câu hỏi mới nhất có phải là câu hỏi tiếp nối có thể được trả lời trực tiếp bằng thông tin đã có trong hội thoại không.
+            2. Nếu ĐÚNG là câu hỏi tiếp nối có thể trả lời trực tiếp, hãy cung cấp câu trả lời (bằng Tiếng Việt) dựa trên ngữ cảnh hội thoại.
+            3. Nếu KHÔNG phải là câu hỏi tiếp nối HOẶC yêu cầu thông tin CSDL mới, hãy nêu rõ rằng cần phải truy vấn CSDL.
 
-            Respond in JSON format:
+            Phản hồi ở định dạng JSON:
+            (LƯU Ý: KHÔNG dịch các tên key trong JSON)
             ```
             {{
               "is_follow_up": true/false,
-              "answer": "Your answer if it's a follow-up that can be answered directly, otherwise null"
+              "answer": "Câu trả lời của bạn nếu là câu hỏi tiếp nối, ngược lại thì null"
             }}
             ```
             Assistant:

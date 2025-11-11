@@ -55,39 +55,7 @@ def on_create(event):
         user=db_secret_dict["username"], password=db_secret_dict["password"], )
     try:
         with conn.cursor() as cur:
-            # Create a table
-            cur.execute("""
-                CREATE TABLE IF NOT EXISTS us_housing_properties (
-                    property_url TEXT,
-                    property_id INTEGER PRIMARY KEY,
-                    address TEXT,
-                    street_name TEXT,
-                    apartment TEXT,
-                    city TEXT,
-                    state TEXT,
-                    latitude REAL,
-                    longitude REAL,
-                    postcode TEXT,
-                    price REAL,
-                    bedroom_number INTEGER,
-                    bathroom_number INTEGER,
-                    price_per_unit REAL,
-                    living_space REAL,
-                    land_space REAL,
-                    land_space_unit TEXT,
-                    broker_id INTEGER,
-                    property_type TEXT,
-                    property_status TEXT,
-                    year_build INTEGER,
-                    total_num_units INTEGER,
-                    listing_age INTEGER,
-                    RunDate TEXT,
-                    agency_name TEXT,
-                    agent_name TEXT,
-                    agent_phone TEXT,
-                    is_owned_by_zillow INTEGER
-                )
-              """)
+            
             # Enable pg_vector
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
             cur.execute("""
@@ -103,6 +71,20 @@ def on_create(event):
                     UNIQUE (database_name, schema_name, table_name, embedding_hash)
                 )
             """)
+
+
+            #  THÊM MỚI: Đọc và chạy file SQL của bạn
+            print("Loading custom SQL script...")
+            # Dòng này tự động tìm file SQL bạn đã copy vào ở Bước 1.1
+            sql_file_path = os.path.join(os.path.dirname(__file__), 'DrugUsePreventionFinal_PG.sql')
+            
+            with open(sql_file_path, 'r', encoding='utf-8') as f:
+                # Đọc toàn bộ file SQL
+                sql_script = f.read()
+            
+            # Thực thi toàn bộ file SQL (bao gồm CREATE TABLE và INSERT)
+            cur.execute(sql_script)
+            print("Custom SQL script executed successfully.")
 
             # Check if role exists
             cur.execute("""
@@ -127,6 +109,7 @@ def on_create(event):
         conn.commit()
         return {"PhysicalResourceId": request_id}
     except Exception as e:
+        print(f"Error during on_create: {e}") # Thêm log lỗi
         raise e
     finally:
         conn.close()
